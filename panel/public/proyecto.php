@@ -3,80 +3,93 @@ declare(strict_types=1);
 
 require __DIR__ . '/../comun/arranque.php';
 
-$u = exigir_login();
-$p = buscar_proyecto((string) ($_GET['codigo'] ?? ''));
+// (R10) Tiempo de las consultas de esta página, medido con microtime(true). Va en la cabecera
+// Server-Timing (DevTools → Network → Timing, o curl -I): no ensucia la página ni da datos internos.
+$inicio = microtime(true);
 
-// Aislamiento (RA5 i): si no existe o no es suyo, lo mismo. ¿Por qué no un 403 cuando no es suyo?
-if ($p === null || !puede_ver($u, $p)) {
+$u = exigir_login();
+$codigo = (string) ($_GET['codigo'] ?? '');
+
+// Aislamiento (RA5 i, R5): la consulta solo devuelve el proyecto si este usuario lo puede ver. Si no
+// existe o no es suyo, lo mismo: 404. Un 403 confirmaría que el código existe.
+$p = proyecto_visible($u, $codigo);
+if ($p === null) {
     pagina_error(404, 'No hay ningún proyecto con ese código entre los tuyos.');
 }
+$miembros = miembros_de($u, $p['codigo']);
+$gestiona = puede_gestionar($u, $p);
 
 // Añadir o quitar investigadores: solo su responsable o el CESAR.
 $error = '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // (A8b, A8c) La autorización se comprueba aquí, en el servidor. Ocultar los botones no basta:
     // un POST hecho a mano (curl, DevTools) llega igual.
-    if (!puede_gestionar($u, $p)) {
+    if (!$gestiona) {
         pagina_error(403, 'Solo el responsable del proyecto o el CESAR cambian sus miembros.');
     }
     exigir_csrf();
-    $error = gestionar_miembros($p, $_POST);
+    $error = gestionar_miembros($u, $p, $miembros, $_POST);
     if ($error === '') {
         redirigir('proyecto.php?codigo=' . urlencode($p['codigo']));  // PRG: recargar no repite el cambio
     }
 }
 
-$usos = usos_de($p['codigo']);
+// (R9) Consumo por persona (vista negocio.consumo) y por máquina. Un investigador solo recibe lo suyo.
+$consumo = consumo_de($u, $p['codigo']);
+$maquinas = consumo_por_maquina($u, $p['codigo']);
+$investigadores = $gestiona ? usuarios_con_perfil('investigador') : [];
+
 if ($u['perfil'] === 'investigador') {
-    $usos = array_values(array_filter($usos, fn ($uso) => $uso['usuario'] === $u['usuario']));
+    $nh = array_sum(array_map('floatval', array_column($consumo, 'nucleo_horas')));
+    $importe = array_sum(array_map('floatval', array_column($consumo, 'importe')));
+} else {
+    // La factura estimada del proyecto entero, de la vista negocio.factura_proyecto.
+    $nh = (float) $p['nucleo_horas'];
+    $importe = (float) $p['importe'];
 }
-$nh = nucleo_horas($usos);
-$coste = $nh * (PRECIO_NUCLEO_HORA[$p['tarifa']] ?? 0);
+$sesiones = array_sum(array_map('intval', array_column($maquinas, 'sesiones')));
+$mayor = $maquinas === [] ? 0.0 : (float) $maquinas[0]['nucleo_horas'];   // vienen ordenadas de mayor a menor
+
+header(sprintf('Server-Timing: bd;dur=%.1f;desc="consultas"', (microtime(true) - $inicio) * 1000));
 
 cabecera($p['codigo'] . ' · ' . $p['titulo'], $u);
-
-// Solo para pintar: el consumo repartido por máquina (con los mismos usos que se enseñan en la tabla).
-$por_maquina = [];
-foreach ($usos as $uso) {
-    $por_maquina[$uso['maquina']] = ($por_maquina[$uso['maquina']] ?? 0) + $uso['nucleos'] * (float) $uso['horas'];
-}
-arsort($por_maquina);
-$mayor = $por_maquina === [] ? 0 : max($por_maquina);
+$es_investigador = $u['perfil'] === 'investigador';
+$en_proyecto = array_column($miembros, 'usuario');
 ?>
 <div class="chips">
-  <span class="chip"><small>Responsable</small><strong><?= e(nombre_de($p['responsable'])) ?></strong></span>
+  <span class="chip"><small>Responsable</small><strong><?= e($p['nombre_responsable']) ?></strong></span>
   <span class="chip"><small>Tarifa</small><strong><span class="etiqueta etiqueta-<?= e($p['tarifa']) ?>"><?= e(TARIFAS[$p['tarifa']] ?? $p['tarifa']) ?></span></strong></span>
 </div>
 
 <section class="kpis">
-  <div class="kpi"><small>Núcleo-horas</small><b data-contar="<?= round($nh, 1) ?>" data-dec="1"><?= number_format($nh, 1, ',', '.') ?></b></div>
-  <div class="kpi"><small>Estimación (precios de ejemplo)</small><b data-contar="<?= round($coste, 2) ?>" data-dec="2" data-sufijo=" €"><?= number_format($coste, 2, ',', '.') ?> €</b></div>
-  <div class="kpi"><small><?= $u['perfil'] === 'investigador' ? 'Tus sesiones de cálculo' : 'Sesiones de cálculo' ?></small><b data-contar="<?= count($usos) ?>"><?= count($usos) ?></b></div>
+  <div class="kpi"><small>Núcleo-horas</small><b data-contar="<?= round($nh, 1) ?>" data-dec="1"><?= numero($nh) ?></b></div>
+  <div class="kpi"><small>Estimación (precios de ejemplo)</small><b data-contar="<?= round($importe, 2) ?>" data-dec="2" data-sufijo=" €"><?= numero($importe, 2) ?> €</b></div>
+  <div class="kpi"><small><?= $es_investigador ? 'Tus sesiones de cálculo' : 'Sesiones de cálculo' ?></small><b data-contar="<?= $sesiones ?>"><?= $sesiones ?></b></div>
 </section>
 
 <div class="dos">
   <section class="panel">
     <h2>Miembros</h2>
-    <?php if ($p['miembros'] === []): ?><p class="suave">Todavía no hay investigadores en este proyecto.</p><?php endif ?>
+    <?php if ($miembros === []): ?><p class="suave">Todavía no hay investigadores en este proyecto.</p><?php endif ?>
     <ul class="miembros">
-      <?php foreach ($p['miembros'] as $m): ?>
-      <li><?= e(nombre_de($m)) ?>
-        <?php if (puede_gestionar($u, $p)): ?>
+      <?php foreach ($miembros as $m): ?>
+      <li><?= e($m['nombre']) ?>
+        <?php if ($gestiona): ?>
         <form method="post" class="en-linea"><?= campo_csrf() ?><input type="hidden" name="accion" value="quitar">
-          <input type="hidden" name="investigador" value="<?= e($m) ?>"><button class="peligro">Quitar</button></form>
+          <input type="hidden" name="investigador" value="<?= e($m['usuario']) ?>"><button class="peligro">Quitar</button></form>
         <?php endif ?>
       </li>
       <?php endforeach ?>
     </ul>
 
-    <?php if (puede_gestionar($u, $p)): ?>
+    <?php if ($gestiona): ?>
     <form method="post" class="en-linea">
       <?= campo_csrf() ?>
       <input type="hidden" name="accion" value="anadir">
       <?php if ($error !== ''): ?><p class="error"><?= e($error) ?></p><?php endif ?>
       <select name="investigador">
-        <?php foreach (usuarios_con_perfil('investigador') as $i): ?>
-          <?php if (!in_array($i['usuario'], $p['miembros'], true)): ?>
+        <?php foreach ($investigadores as $i): ?>
+          <?php if (!in_array($i['usuario'], $en_proyecto, true)): ?>
           <option value="<?= e($i['usuario']) ?>"><?= e($i['nombre']) ?></option>
           <?php endif ?>
         <?php endforeach ?>
@@ -86,15 +99,15 @@ $mayor = $por_maquina === [] ? 0 : max($por_maquina);
     <?php endif ?>
   </section>
 
-  <?php if ($por_maquina !== []): ?>
+  <?php if ($maquinas !== []): ?>
   <section class="panel">
     <h2>Reparto por máquina</h2>
     <ul class="maquinas">
-      <?php foreach ($por_maquina as $maquina => $valor): ?>
+      <?php foreach ($maquinas as $m): ?>
       <li>
-        <span class="m-nombre"><?= e((string) $maquina) ?></span>
-        <span class="m-val"><?= number_format($valor, 1, ',', '.') ?> núcleo-horas</span>
-        <span class="progreso" style="--w:<?= $mayor > 0 ? round($valor / $mayor * 100) : 0 ?>%"><i></i></span>
+        <span class="m-nombre"><?= e($m['maquina']) ?></span>
+        <span class="m-val"><?= numero($m['nucleo_horas']) ?> núcleo-horas</span>
+        <span class="progreso" style="--w:<?= $mayor > 0 ? round((float) $m['nucleo_horas'] / $mayor * 100) : 0 ?>%"><i></i></span>
       </li>
       <?php endforeach ?>
     </ul>
@@ -103,33 +116,29 @@ $mayor = $por_maquina === [] ? 0 : max($por_maquina);
 </div>
 
 <section class="panel">
-  <h2><?= $u['perfil'] === 'investigador' ? 'Tu consumo' : 'Consumo' ?></h2>
-  <?php if ($usos === []): ?>
+  <h2><?= $es_investigador ? 'Tu consumo' : 'Consumo por persona' ?></h2>
+  <?php if ($consumo === []): ?>
   <p class="suave">Todavía no hay consumo registrado.</p>
   <?php else: ?>
   <div class="tabla-wrap">
   <table class="ordenable">
     <thead>
-      <tr><th>Fecha</th><th>Persona</th><th>Máquina</th><th class="num">Núcleos</th><th class="num">Horas</th><th class="num">Núcleo-horas</th></tr>
+      <tr><th>Persona</th><th class="num">Núcleo-horas</th><th class="num">Importe</th></tr>
     </thead>
     <tbody>
-    <?php foreach ($usos as $uso): ?>
+    <?php foreach ($consumo as $c): ?>
     <tr>
-      <td><?= e($uso['fecha']) ?></td>
-      <td><?= e(nombre_de($uso['usuario'])) ?></td>
-      <td><?= e($uso['maquina']) ?></td>
-      <td class="num"><?= (int) $uso['nucleos'] ?></td>
-      <td class="num"><?= number_format((float) $uso['horas'], 1, ',', '.') ?></td>
-      <td class="num"><?= number_format($uso['nucleos'] * (float) $uso['horas'], 1, ',', '.') ?></td>
+      <td><?= e($c['nombre']) ?></td>
+      <td class="num"><?= numero($c['nucleo_horas']) ?></td>
+      <td class="num"><?= numero($c['importe'], 2) ?> €</td>
     </tr>
     <?php endforeach ?>
     </tbody>
   </table>
   </div>
   <?php endif ?>
-  <p class="total"><strong>Total: <?= number_format($nh, 1, ',', '.') ?> núcleo-horas ·
-     estimación <?= number_format($coste, 2, ',', '.') ?> €</strong> (precios de ejemplo)</p>
+  <p class="total"><strong>Total: <?= numero($nh) ?> núcleo-horas ·
+     estimación <?= numero($importe, 2) ?> €</strong> (precios de ejemplo)</p>
 </section>
 <?php
 pie();
-

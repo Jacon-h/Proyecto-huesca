@@ -1,10 +1,10 @@
 #!/bin/bash
-# db/cliente/configurar-cliente.sh · Deja listo  psql service=<base>  para el usuario que lo ejecuta (P8)
+# db/clientes/configurar-cliente.sh · Deja listo  psql service=<base>  para el usuario que lo ejecuta (P8)
 #
 #   bash configurar-cliente.sh <IP_DEL_SERVIDOR> [BASE] [USUARIO]
 #
-# BASE y USUARIO son BIFI_DB y BIFI_RESP_USER del .env del servidor. Si no se dan: bifi y resp_demo
-# (los valores de .env.example). El servicio se llama igual que la base:  psql service=<BASE>
+# BASE es BIFI_DB del .env del servidor y USUARIO, la cuenta personal (ana, luis, marta, jorge, cesar).
+# Si no se dan: bifi y marta. El servicio se llama igual que la base:  psql service=<BASE>
 #
 # Crea dos ficheros en el $HOME del usuario (FUERA del repositorio), los dos en modo 600:
 #   ~/.pg_service.conf   a qué servidor, puerto, base y usuario apunta el servicio (sin clave)
@@ -16,11 +16,11 @@ set -e
 
 SERVIDOR="${1:-}"
 BASE="${2:-bifi}"
-USUARIO="${3:-resp_demo}"
+USUARIO="${3:-marta}"
 PUERTO=5432
 
 if [ -z "$SERVIDOR" ]; then
-    echo "Uso: bash $0 <IP_DEL_SERVIDOR> [BASE] [USUARIO]   (por ejemplo: bash $0 192.168.6.105 bifi resp_demo)"
+    echo "Uso: bash $0 <IP_DEL_SERVIDOR> [BASE] [USUARIO]   (por ejemplo: bash $0 192.168.6.105 bifi ana)"
     exit 1
 fi
 command -v psql >/dev/null || echo "AVISO: no hay psql en este equipo (Ubuntu/Debian: sudo apt install postgresql-client)"

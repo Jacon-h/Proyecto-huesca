@@ -6,15 +6,9 @@ require __DIR__ . '/../comun/arranque.php';
 
 $u = exigir_perfil(['cesar']);
 
-// Esta página es justo para diagnosticar la conexión, y solo la ve el CESAR: por eso aquí sí se enseña
-// el motivo del fallo, en vez de dejar que lo recoja el manejador general de arranque.php.
-$estado = null;
-$error = '';
-try {
-    $estado = estado_bifi(bd());
-} catch (PDOException $ex) {
-    $error = $ex->getMessage();
-}
+// Si la base no responde, bd() ya enseña el 503 general y deja el motivo en el registro (B7, B8):
+// ni siquiera aquí se pinta el mensaje de PDO, que nombra el servidor y el usuario de la base.
+$estado = estado_bifi(bd());
 
 $etiquetas = [
     'usuario'           => 'Usuario con el que entra el panel',
@@ -28,10 +22,7 @@ $etiquetas = [
 ];
 
 cabecera('Estado de la base', $u);
-if ($error !== '') {
-    echo '<p class="error">El panel no puede entrar en la base: ' . e($error) . '</p>';
-} else {
-    ?>
+?>
 <p class="estado-ok"><span class="punto"></span> Conectado a <strong><?= e((string) $estado['base']) ?></strong> como <strong><?= e((string) $estado['usuario']) ?></strong></p>
 <div class="tabla-wrap">
 <table class="claves">
@@ -40,7 +31,6 @@ if ($error !== '') {
   <?php endforeach ?>
 </table>
 </div>
-    <?php
-}
+<?php
 pie();
 

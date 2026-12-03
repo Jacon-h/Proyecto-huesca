@@ -13,6 +13,9 @@
 
 \set ON_ERROR_STOP on
 
+-- Las tablas del panel están en el esquema negocio (db/init/04_bifi.sh, apartado 3).
+SET search_path = negocio;
+
 SELECT NOT EXISTS (SELECT 1 FROM usuarios) AS vacia \gset
 
 \if :vacia

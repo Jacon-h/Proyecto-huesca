@@ -6,18 +6,18 @@ require __DIR__ . '/../comun/arranque.php';
 $u = exigir_perfil(['cesar']);
 
 $errores = [];
-$p = ['codigo' => '', 'titulo' => '', 'tarifa' => 'academica', 'responsable' => ''];
+$p = ['codigo' => '', 'titulo' => '', 'tarifa' => 'academica', 'responsable' => '', 'miembros' => []];
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     exigir_csrf();
     // (A7) Validación en el servidor: el formulario lleva "novalidate" a propósito, para que se vea
     // que aunque el navegador no compruebe nada, el servidor rechaza los datos malos.
     [$p, $errores] = validar_proyecto($_POST);
     if ($errores === []) {
-        if (crear_proyecto($p)) {
-            redirigir('proyecto.php?codigo=' . urlencode($p['codigo']));
+        // (R6) Proyecto y miembros en una transacción. Si algo falla, no queda nada guardado.
+        $errores = crear_proyecto($p);
+        if ($errores === []) {
+            redirigir('proyecto.php?codigo=' . urlencode($p['codigo']));  // PRG
         }
-        // Alguien lo ha dado de alta justo entre la validación y el INSERT.
-        $errores['codigo'] = 'Ya existe un proyecto con ese código.';
     }
 }
 
@@ -51,6 +51,13 @@ cabecera('Nuevo proyecto', $u);
     </select>
   </label>
   <?= error_de($errores, 'responsable') ?>
+  <fieldset>
+    <legend>Miembros iniciales (opcional)</legend>
+    <?php foreach (usuarios_con_perfil('investigador') as $i): ?>
+    <label><input type="checkbox" name="miembros[]" value="<?= e($i['usuario']) ?>" <?= in_array($i['usuario'], $p['miembros'], true) ? 'checked' : '' ?>> <?= e($i['nombre']) ?></label>
+    <?php endforeach ?>
+  </fieldset>
+  <?= error_de($errores, 'miembros') ?>
   <button>Dar de alta</button>
 </form>
 <?php

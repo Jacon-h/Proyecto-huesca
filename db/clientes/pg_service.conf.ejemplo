@@ -1,0 +1,21 @@
+# db/clientes/pg_service.conf.ejemplo · Servicio "bifi" para psql (ASGBD RA2, P8)
+#
+# SIN CONTRASEÑA, a propósito. Se copia al equipo del responsable:
+#   Linux:   ~/.pg_service.conf
+#   Windows: %APPDATA%\postgresql\.pg_service.conf
+# La contraseña va aparte, en ~/.pgpass (Windows: %APPDATA%\postgresql\pgpass.conf), con permisos 600:
+#   192.168.6.105:5432:bifi:marta:<contraseña de BIFI_MARTA_PASSWORD>
+# psql no lee un .pgpass con permisos de grupo u otros (644): pediría la contraseña.
+# db/clientes/configurar-cliente.sh crea los dos ficheros así, sin que la contraseña pase por el repositorio.
+#
+# host: la IP del servidor en el aula (IP_AULA de sede.env, sin máscara; la misma que DB_IP_AULA de .env).
+# dbname: BIFI_DB de .env. user: la cuenta personal de quien usa el equipo (ana, luis, marta, jorge o cesar;
+# aquí marta, del grupo responsables). Cada persona entra con la suya: nunca una cuenta compartida.
+#
+# Uso:  psql service=bifi
+
+[bifi]
+host=192.168.6.105
+port=5432
+dbname=bifi
+user=marta

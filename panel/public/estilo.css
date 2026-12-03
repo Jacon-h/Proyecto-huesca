@@ -183,6 +183,10 @@ input::placeholder { color: var(--tenue); }
 input:focus, select:focus { outline: none; border-color: var(--marca); box-shadow: 0 0 0 3px color-mix(in srgb, var(--marca) 22%, transparent); }
 input.ok { border-color: var(--ok); }
 input.mal { border-color: var(--error); }
+.tarjeta fieldset { display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; margin: 0; padding: .7rem .9rem; border: 1px solid var(--linea2); border-radius: 11px; }
+.tarjeta legend { padding: 0 .3rem; font-size: .85rem; color: var(--suave); font-weight: 500; }
+.tarjeta fieldset label { display: flex; align-items: center; gap: .45rem; color: var(--tinta); }
+input[type="checkbox"] { width: auto; padding: 0; accent-color: var(--marca); }
 select option { background: var(--fondo2); color: var(--tinta); }
 button, .boton {
   display: inline-flex; align-items: center; justify-content: center; gap: .5rem; padding: .6rem 1.1rem; cursor: pointer;

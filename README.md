@@ -51,9 +51,10 @@ Escribe cada valor justo después del `=`, sin espacios ni comentarios en la mis
 | `DB_USER` | Usuario con el que entra la **web**: lee, inserta y edita, pero no puede borrar. No puede llamarse `postgres`. |
 | `DB_PASSWORD` | Contraseña de ese usuario. |
 | `POSTGRES_PASSWORD` | Contraseña del administrador `postgres` (es el dueño de todo; la web no lo usa y no entra por red). |
+| `DB_IP_AULA` | IP del servidor en el aula **sin máscara** (la de `IP_AULA` en `sede.env`). El puerto 5432 de la base se publica solo en ella. `instalar.sh` comprueba que coincide. |
 | `BIFI_DB` | Base del panel del BIFI. En `.env.example`: `bifi` (el nombre que pide la práctica). |
 | `BIFI_PANEL_USER`, `BIFI_PANEL_PASSWORD` | Usuario (`panel`) y contraseña con los que el panel entra en `BIFI_DB` desde Compose. |
-| `BIFI_RESP_USER`, `BIFI_RESP_PASSWORD` | Usuario (`resp_demo`) y contraseña con los que un responsable entra en `BIFI_DB` desde el aula. |
+| `BIFI_ANA_PASSWORD` … `BIFI_CESAR_PASSWORD` | Contraseñas de las cuentas personales de `bifi` (`ana`, `luis`, `marta`, `jorge`, `cesar`), con las que cada persona entra desde el aula con `psql` (ASGBD RA3). No son las del panel web. |
 | `INTRANET_USUARIO` / `INTRANET_CLAVE` | Usuario y contraseña de la intranet. |
 | `LDAP_ADMIN_PASSWORD` | Administrador del directorio OpenLDAP (`cn=admin,dc=huesca,dc=empresa,dc=lan`). |
 | `LDAP_CONFIG_PASSWORD` | Administrador de la configuración de OpenLDAP. |
@@ -87,7 +88,7 @@ Lanza todas las fases una detrás de otra. Tarda unos minutos y **no pide nada**
 | `gns3` | Instala el servidor GNS3, construye la imagen del DNS secundario (con la clave TSIG) e importa y arranca el proyecto de la red interna. |
 | `forgejo` | Prepara Forgejo y su SSH. Si existe `restauracion/forgejo-dump.zip`, restaura los datos de otro Forgejo. |
 | `web` | Genera `secretos/intranet.htpasswd` desde `.env`, construye las imágenes (`web`, `db`, `panel`) y levanta `mi-apache`, `mi-postgres`, `forgejo`, `ldap`, `lam` y `panel`. Al final lanza la fase `bd`. No borra datos de LDAP salvo con `REINICIAR_LDAP=1`. |
-| `bd` | Repite `db/04_bifi.sh` (base `bifi`, tablas del panel, usuarios `panel` y `resp_demo`, límites y permisos; es repetible). La primera vez carga los datos de partida del panel desde `panel/datos-ejemplo/*.json` en una transacción (`db/panel/datos-iniciales.sql`); después ya no los vuelve a leer. Instala `psql` en el servidor y deja `psql service=bifi` listo para quien lanzó `sudo` (`~/.pg_service.conf` y `~/.pgpass` en modo 600). |
+| `bd` | Repite `db/init/04_bifi.sh` (base `bifi`, tablas del panel, roles `bifi_dueno`, grupos, `panel` y cuentas personales, límites y los permisos de `db/privilegios.sql`; es repetible). La primera vez carga los datos de partida del panel desde `panel/datos-ejemplo/*.json` en una transacción (`db/panel/datos-iniciales.sql`); después ya no los vuelve a leer. Instala `psql` en el servidor y deja `psql service=bifi` listo para quien lanzó `sudo` (`~/.pg_service.conf` y `~/.pgpass` en modo 600). |
 | `ad` | Sincroniza OpenLDAP → Active Directory: confía en la CA de AD, instala los scripts de `sincronizacion/` y su temporizador, genera `/etc/huesca/`, comprueba LDAPS y `svc-sync`, y hace la primera sincronización. Antes hay que hacer a mano la parte de Windows (ver abajo). En la ejecución completa solo avisa si Windows no está listo; sola (`sudo ./instalar.sh ad`) marca FALLO. |
 | `sssd` | Hace que este servidor autentique a los usuarios contra OpenLDAP. |
 | `verificar` | Prueba red, contenedores, permisos de la base, SSH de Forgejo, DNS (incluido TSIG y recursión del aula), GNS3, las pruebas HTTP de `web/probar.sh` (también el panel) y las de la base de `db/pruebas/probar.sh` (ASGBD RA2). |
@@ -98,7 +99,7 @@ El código de las fases largas está en `scripts/` (`gns3.sh`, `forgejo.sh`, `ss
 
 **Active Directory (fase `ad`).** OpenLDAP es el directorio principal y Windows Server recibe sus cuentas. La fase `ad` hace todo lo del servidor Linux, pero antes hay que hacer en dc1 (docs/ad-windows.md): crear `svc-sync`, delegarle las OU Investigadores y Visitas y escribir pertenencia en GG-Investigadores y GG-Visitas, instalar la entidad de certificación, y exportar su certificado a `sincronizacion/huesca-ad-ca.cer`. Después se rellena `AD_SYNC_PASSWORD` en `.env` y se lanza `sudo ./instalar.sh ad`. Las cuentas nuevas nacen deshabilitadas en AD hasta fijar su contraseña (`AD_CLAVE_INICIAL` o `sudo cambiar-clave.sh <usuario>`).
 
-**Acceso a PostgreSQL desde fuera (ASGBD RA2).** El puerto 5432 está publicado. Toda la configuración sale de `db/conf/` (`pg_hba.conf` se genera desde su plantilla con los nombres de `.env` y las redes de `sede.env`): el panel entra en `bifi` desde Compose (usuario `panel`), un responsable entra en `bifi` desde un equipo del aula (usuario `resp_demo`), el administrador no entra por red y la última línea de `pg_hba.conf` rechaza todo lo demás. Detalle, IPs que ve el gestor y pruebas: [`db/README.md`](db/README.md). Desde otro equipo del aula: `psql -h <IP_AULA> -U resp_demo -d bifi`.
+**Acceso a PostgreSQL desde fuera (ASGBD RA2).** El puerto 5432 está publicado solo en la IP del aula (`DB_IP_AULA`), no en todas las interfaces. Toda la configuración sale de `db/conf/` (`pg_hba.conf` se genera desde su plantilla con los nombres de `.env` y las redes de `sede.env`): el panel entra en `bifi` desde Compose (usuario `panel`), cada persona entra en `bifi` desde un equipo del aula con su cuenta (`ana`…`cesar`, miembros de `investigadores`, `responsables` o `administracion`; ASGBD RA3), el administrador no entra por red y la última línea de `pg_hba.conf` rechaza todo lo demás. Detalle, IPs que ve el gestor y pruebas: [`db/README.md`](db/README.md). Desde otro equipo del aula: `psql -h <IP_AULA> -U marta -d bifi`.
 
 **Qué se debe ver al terminar:** líneas `OK ...` para cada comprobación y, al final, `=== TODO BIEN TODO CORRECTO Y YO QUE ME ALEGRO ===`.
 Si algo falla aparece `FALLO ...` con el motivo y el script termina con `=== HAY COMPROBACIONES FALLIDAS ===`.
@@ -114,7 +115,7 @@ Deben aparecer los siete servicios en estado `running` (`healthy` en la base de 
 | Servicio | Contenedor | Puerto |
 |---|---|---|
 | `web` | `mi-apache` | 80 |
-| `db` | `mi-postgres` | 5432 (desde el aula solo `resp_demo` a `bifi`; ver [`db/README.md`](db/README.md)) |
+| `db` | `mi-postgres` | 5432 (solo en la IP del aula; desde el aula solo el grupo `responsables` a `bifi`; ver [`db/README.md`](db/README.md)) |
 | `git` | `forgejo` | 3000 (web) y 2222 (SSH) |
 | `dns` | `mi-bind9` | 53 (red del servidor) |
 | `ldap` | `ldap` | 389 y 636 |
@@ -136,7 +137,7 @@ Los nombres los resuelve el DNS de la sede (apunta tu equipo a la IP del servido
 | Estado de la web | `http://www.huesca.empresa.lan/estado.php` | libre; muestra si la base responde y cuántas filas tiene |
 | LAM (gestión de usuarios LDAP) | `http://<IP_AULA>:8080` | contraseña `LAM_PASSWORD` |
 | Panel del BIFI | `http://panel.huesca.empresa.lan` (o `http://<IP_AULA>:8081`) | login con perfiles (usuarios de ejemplo en [`panel/readme.md`](panel/readme.md)) |
-| Base `bifi` (PostgreSQL) | `<IP_AULA>:5432` | `psql service=bifi` (usuario `resp_demo`, solo desde el aula) |
+| Base `bifi` (PostgreSQL) | `<IP_AULA>:5432` | `psql service=bifi` (cuenta personal, p. ej. `marta`; solo desde el aula) |
 
 Sin DNS configurado se puede probar con `curl -H "Host: www.huesca.empresa.lan" http://localhost/`.
 
@@ -144,7 +145,7 @@ Sin DNS configurado se puede probar con `curl -H "Host: www.huesca.empresa.lan" 
 
 ```text
  Equipo del aula (192.168.6.x)
-   │  navegador: http://panel.huesca.empresa.lan        psql service=bifi (resp_demo)
+   │  navegador: http://panel.huesca.empresa.lan        psql service=bifi (marta)  
    │  DNS de la sede (mi-bind9) → 192.168.6.105         │
    ▼                                                    ▼
  Servidor 192.168.6.105 ── :80 ──────────────┐        :5432 (DNAT de Docker: el origen no cambia)
@@ -156,7 +157,7 @@ Sin DNS configurado se puede probar con `curl -H "Host: www.huesca.empresa.lan" 
                                             panel ─────► mi-postgres
                                     (usuario "panel",   pg_hba.conf decide por usuario, base e IP
                                      red "frontal" o    ├─ panel / web desde Compose      → entran
-                                     "trasera")         ├─ resp_demo desde el aula a bifi → entra
+                                     "trasera")         ├─ ana…cesar desde el aula a bifi → entra
                                                         ├─ postgres por red              → reject
                                                         └─ todo lo demás                 → reject
 ```
@@ -213,9 +214,9 @@ Se leen de `sede.env`. Valores actuales:
 | Puerto 53 ocupado | El instalador desactiva el *stub* de `systemd-resolved`; si persiste: `sudo ss -lntup \| grep :53`. |
 | Un contenedor no arranca | `docker logs mi-apache`, `docker logs mi-postgres`, `docker logs forgejo`, `docker logs mi-bind9`, `docker logs ldap` o `docker logs lam`. |
 | `FALLO usuario ... PUEDE borrar` | La base se creó antes de separar el usuario de la web. `sudo ./instalar.sh reiniciar bd --si` la crea de nuevo (borra los datos; vuelven las filas iniciales). |
-| `ERROR: falló db/04_bifi.sh` | El motivo sale justo encima. Lo habitual: falta alguna variable `BIFI_*` en `.env`, o la imagen de `db` no se ha reconstruido (`docker compose build db`). |
+| `ERROR: falló db/init/04_bifi.sh` | El motivo sale justo encima. Lo habitual: falta alguna variable `BIFI_*` en `.env`, o la imagen de `db` no se ha reconstruido (`docker compose build db`). |
 | `FALLO` en `db/pruebas/probar.sh` | Cada línea dice qué esperaba y qué salió. `docker logs mi-postgres` muestra cada conexión con su IP y la línea de `pg_hba.conf` que se le aplicó. |
-| Desde otro equipo `psql` no conecta | `Test-NetConnection <IP_AULA> -Port 5432` (Windows) o `nc -zv <IP_AULA> 5432`. Si conecta pero sale `pg_hba.conf rejects connection`, ese equipo no está en las redes del aula de `db/conf/pg_hba.conf` o el usuario no es `resp_demo`. |
+| Desde otro equipo `psql` no conecta | `Test-NetConnection <IP_AULA> -Port 5432` (Windows) o `nc -zv <IP_AULA> 5432`. Si conecta pero sale `pg_hba.conf rejects connection`, ese equipo no está en las redes del aula de `db/conf/pg_hba.conf` o el usuario no es miembro del grupo `responsables`. |
 | `FALLO DNS: la transferencia con la clave TSIG falla` | Revisa `generado/tsig.conf` y `docker logs mi-bind9`. Si cambió la clave, `sudo ./instalar.sh gns3` reconstruye el secundario. |
 | GNS3 con nodos sin arrancar | `ip -br addr show br-virtual` (debe estar `UP`), `journalctl -u gns3server -n 30` y `/var/log/instalar-gns3.log`. Detalle en `gns3/README.md`. |
 | La intranet devuelve 401 | Es lo correcto sin credenciales; con `INTRANET_USUARIO` / `INTRANET_CLAVE` de `.env` debe dar 200. |

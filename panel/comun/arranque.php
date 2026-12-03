@@ -13,7 +13,7 @@ require_once __DIR__ . '/plantilla.php';
 // daría pistas a quien esté probando el panel desde fuera.
 set_exception_handler(function (Throwable $ex): void {
     error_log('panel: ' . $ex);
-    pagina_error(503, 'El panel no puede consultar sus datos en este momento. Prueba de nuevo en unos minutos.');
+    pagina_error(503, MENSAJE_BD_NO_DISPONIBLE);
 });
 
 iniciar_sesion();

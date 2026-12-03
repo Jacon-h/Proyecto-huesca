@@ -31,22 +31,28 @@ La conexión a la base la toma de las variables de entorno que pone `compose.yam
 
 ## Dónde están los datos
 
-### Tablas
+### Esquemas y tablas
 
-Las crea `db/04_bifi.sh` (apartado 3) como administrador, que es su dueño. Se repite en cada instalación sin
-romper nada (`CREATE TABLE IF NOT EXISTS`).
+Los crea `db/init/04_bifi.sh` (apartado 3). Se repite en cada instalación sin romper nada (`IF NOT EXISTS`); si
+la base venía de una versión con las tablas en `public`, las mueve a `negocio` con sus datos.
 
-| Tabla | Qué guarda | Permisos del usuario `panel` | Por qué solo esos |
+- **`negocio`**: los datos. Su dueño es el administrador; el panel solo trabaja con filas.
+- **`panel`**: lo propio de la aplicación. Su dueño es el usuario `panel`, que crea ahí `panel.acceso`.
+
+| Objeto | Qué guarda | Permisos del usuario `panel` | Por qué solo esos |
 |---|---|---|---|
-| `usuarios` | usuario, nombre, perfil y hash de la contraseña | `SELECT` | El login y los nombres. Las cuentas no se crean ni se cambian desde la web. |
-| `proyectos` | código, título, responsable y tarifa | `SELECT`, `INSERT` | Listar y dar de alta. El panel no edita ni borra proyectos. |
-| `miembros` | qué investigador está en qué proyecto | `SELECT`, `INSERT`, `DELETE` | Añadir y quitar miembros. |
-| `usos` | consumo: proyecto, persona, máquina, núcleos, horas y fecha | `SELECT` | El consumo lo registra el CESAR; el panel solo lo enseña. |
+| `negocio.usuarios` | usuario, nombre, perfil y hash de la contraseña | `SELECT` | El login y los nombres. Las cuentas no se crean ni se cambian desde la web. |
+| `negocio.proyectos` | código, título, responsable y tarifa | `SELECT`, `INSERT` | Listar y dar de alta. El panel no edita ni borra proyectos. |
+| `negocio.miembros` | qué investigador está en qué proyecto | `SELECT`, `INSERT`, `DELETE` | Añadir y quitar miembros. |
+| `negocio.usos` | consumo: proyecto, persona, máquina, núcleos, horas y fecha | `SELECT` | El consumo lo registra el CESAR; el panel solo lo enseña. |
+| `negocio.consumo` (vista) | `proyecto`, `usuario`, `nucleo_horas`, `importe` | `SELECT` | Consumo e importe por persona, calculados en la base. |
+| `negocio.factura_proyecto` (vista) | `proyecto`, `responsable`, `nucleo_horas`, `importe` | `SELECT` | Factura estimada de cada proyecto. |
+| `panel.acceso` | cada intento de login: `usuario`, `fecha`, `entro` | dueño | Auditoría (RA6 R4). La crea el panel la primera vez. |
 
-El usuario `panel` no puede crear, cambiar ni borrar tablas: no es dueño de nada y en el esquema solo
-tiene `USAGE`. Si alguien llegara a ejecutar SQL con sus credenciales, no podría cambiar contraseñas,
-inventarse consumos ni vaciar tablas. El responsable que entra desde el aula (`resp_demo`) no ve ninguna
-tabla. Las comprobaciones están en `db/pruebas/probar.sh` (apartado «Tablas del panel»).
+En `negocio` el usuario `panel` no puede crear, cambiar ni borrar tablas: no es dueño de nada y en el
+esquema solo tiene `USAGE`. Si alguien llegara a ejecutar SQL con sus credenciales, no podría cambiar
+contraseñas, inventarse consumos ni vaciar tablas. Las cuentas personales que entran desde el aula (`ana`…`cesar`) solo
+ven su vista (`mi_consumo`, `factura`) o, `cesar`, lo de `negocio` sin los hashes: `db/README.md`, «Control de acceso a bifi». Las comprobaciones están en `db/pruebas/probar.sh` (apartado «Tablas del panel»).
 
 La base tiene además sus propias reglas, por si algo se escapara de la validación de PHP: formato del
 código (`CHECK ~ '^[A-Z]{3}-[0-9]{4}$'`), perfiles y tarifas válidos, claves ajenas entre tablas, y
@@ -82,13 +88,14 @@ public/              Lo único que ve el navegador
   estilo.css
 comun/               Funciones propias, fuera del alcance del navegador (P8)
   arranque.php       Lo primero de cada página: carga lo demás, abre la sesión y recoge los errores
-  bd.php             conectar_bifi(), bd(), consultar() y estado_bifi()
-  funciones.php      e() para escapar, redirigir(), perfiles y tarifas
-  sesion.php         iniciar_sesion(), entrar(), salir(), exigir_login(), exigir_perfil(), CSRF
-  proyectos.php      puede_ver(), puede_gestionar(), validar_proyecto(), crear_proyecto(), gestionar_miembros()…
+  bd.php             conectar_bifi(), bd() (503 general si la base no responde), consultar(), estado_bifi()
+  funciones.php      e() para escapar, numero(), redirigir(), perfiles y tarifas
+  sesion.php         iniciar_sesion(), entrar(), registrar_acceso(), salir(), exigir_login(), exigir_perfil(), CSRF
+  proyectos.php      SQL_VISIBLES (aislamiento en SQL), proyectos_visibles(), proyecto_visible(), consumo_de(),
+                     puede_gestionar(), validar_proyecto(), crear_proyecto(), gestionar_miembros()…
   plantilla.php      cabecera(), menu() según el perfil, pie(), pagina_error()
 pruebas/             Para la línea de órdenes (no se sirven)
-  probar-panel.sh    Pruebas A1–A10 y CSRF con curl
+  probar-panel.sh    Pruebas A1–A10, B4 y CSRF con curl
   estado-bifi.php    P1: el contenedor entra en bifi (lo usa db/pruebas/probar.sh)
   demo-xss.php       A9: el mismo título con y sin escapar
 datos-ejemplo/       JSON de partida: solo los usa instalar.sh para la primera carga
@@ -97,6 +104,12 @@ datos-ejemplo/       JSON de partida: solo los usa instalar.sh para la primera c
 Todas las consultas pasan por `consultar($sql, $parametros)`, que hace `prepare()` con la consulta fija y
 `execute()` con los datos aparte. Ningún dato del usuario se pega nunca al texto del SQL.
 
+Quién ve qué se decide **en el `WHERE`**, no filtrando en PHP: todas las consultas que enseñan un proyecto
+empiezan por `SQL_VISIBLES`, cuyo único parámetro es el usuario de `$_SESSION`, y leen el perfil de la base.
+Cada pantalla hace un número fijo de consultas, nunca una por fila (`docs/panel/rendimiento.md`). El alta
+(proyecto + miembros iniciales) y los cambios de miembros van en transacciones (`beginTransaction()`,
+`commit()`, `rollBack()`).
+
 Qué funciones de `comun/` usa cada página:
 
 | Función | La usan |
@@ -104,9 +117,9 @@ Qué funciones de `comun/` usa cada página:
 | `e()` | todas las páginas |
 | `exigir_login()` | `index.php`, `proyecto.php` (y `exigir_perfil()` por dentro) |
 | `exigir_perfil()` | `proyecto-nuevo.php`, `estado-bd.php` |
-| `puede_ver()` | `index.php` (vía `proyectos_visibles()`), `proyecto.php` |
+| `SQL_VISIBLES` | `index.php` (vía `proyectos_visibles()`), `proyecto.php` (vía `proyecto_visible()`, `miembros_de()`, `consumo_de()`…) |
 | `puede_gestionar()` | `proyecto.php` |
-| `nombre_de()` | `index.php`, `proyecto.php` |
+| `numero()` | `index.php`, `proyecto.php` |
 | `crear_proyecto()` | `proyecto-nuevo.php` |
 | `campo_csrf()` / `exigir_csrf()` | `login.php`, `logout.php` (y el botón «Salir» del menú), `proyecto.php`, `proyecto-nuevo.php` |
 | `cabecera()`, `pie()` | todas las páginas |
@@ -131,19 +144,21 @@ Estos usuarios son del panel y no tienen relación con los de OpenLDAP ni con lo
 | Qué | Dónde |
 |---|---|
 | Inyección SQL: todas las consultas son preparadas (`prepare` + `execute`), con preparación real en el servidor (`ATTR_EMULATE_PREPARES = false`) | `consultar()` en `bd.php` |
-| Mínimo privilegio en la base: el usuario `panel` solo tiene los permisos de cada tabla que usa, sin DDL | `db/04_bifi.sh` |
+| Mínimo privilegio en la base: el usuario `panel` solo tiene los permisos de cada tabla que usa, sin DDL | `db/init/04_bifi.sh` |
 | Credenciales de la base solo en variables de entorno (`.env` → `compose.yaml`) | `conectar_bifi()` |
 | Contraseñas con `password_hash` / `password_verify`; mismo mensaje y mismo tiempo si el usuario no existe | `entrar()` |
 | Id de sesión y código CSRF nuevos al entrar | `entrar()` |
 | Cookie `HttpOnly` y `SameSite=Lax`; modo estricto de sesiones (no acepta ids que PHP no creó) | `iniciar_sesion()` |
 | Salir: solo por POST con código CSRF; vacía `$_SESSION`, caduca la cookie y `session_destroy()` | `logout.php`, `salir()` |
 | Perfil en la sesión; el menú cambia según el perfil | `entrar()`, `menu()` |
-| Autorización en el servidor en cada página y en cada POST (no solo ocultando enlaces) | `exigir_perfil()`, `puede_ver()`, `puede_gestionar()` |
+| Autorización en el servidor en cada página y en cada POST (no solo ocultando enlaces); quién ve qué, en el `WHERE` | `exigir_perfil()`, `SQL_VISIBLES`, `puede_gestionar()` |
+| Alta y miembros en transacciones: si algo falla, `rollBack()` y no queda nada a medias | `crear_proyecto()`, `gestionar_miembros()` |
+| Cada intento de login, bueno o malo, queda en `panel.acceso` | `registrar_acceso()` |
 | Proyecto ajeno o inexistente: el mismo 404 (no se revela que existe) | `proyecto.php` |
-| Validación de todo lo que llega del navegador (el formulario lleva `novalidate`); la base lo vuelve a comprobar con `CHECK` y claves | `validar_proyecto()`, `gestionar_miembros()`, `db/04_bifi.sh` |
+| Validación de todo lo que llega del navegador (el formulario lleva `novalidate`); la base lo vuelve a comprobar con `CHECK` y claves | `validar_proyecto()`, `gestionar_miembros()`, `db/init/04_bifi.sh` |
 | Código CSRF en todos los formularios, también en el login | `campo_csrf()`, `exigir_csrf()` |
 | Salida escapada con `htmlspecialchars(…, ENT_QUOTES \| ENT_SUBSTITUTE, 'UTF-8')` | `e()` |
-| Errores de la base al registro (`docker logs panel`), nunca al navegador | `arranque.php`, `php.ini` de producción en el `Dockerfile` |
+| Errores de la base al registro (`docker logs panel`), nunca al navegador: base parada o credenciales malas → `503` con un mensaje general | `bd()`, `arranque.php`, `php.ini` de producción en el `Dockerfile` |
 | `comun/` y `pruebas/` fuera de la raíz web; los JSON fuera de la imagen | `Dockerfile`, `.dockerignore` |
 
 ## Pruebas
@@ -189,7 +204,7 @@ Los permisos del usuario `panel` en la base los prueba `sudo ./db/pruebas/probar
    note por el tiempo de respuesta.
 5. Enseñar que en la base solo hay hashes:
 
-       docker exec -u postgres mi-postgres psql -d bifi -c "SELECT usuario, perfil, left(hash, 7) || '…' AS hash FROM usuarios"
+       docker exec -u postgres mi-postgres psql -d bifi -c "SELECT usuario, perfil, left(hash, 7) || '…' AS hash FROM negocio.usuarios"
 
 **A3, A5, A8 · Perfil en la sesión y menú.** `entrar()` guarda `usuario`, `nombre` y `perfil` en
 `$_SESSION['usuario']` (nunca el hash). `menu()` en `comun/plantilla.php` lee ese perfil: el CESAR ve dos
@@ -207,7 +222,7 @@ fetch(location.href, {method: 'POST', body: new URLSearchParams({accion: 'anadir
 ```
 
 Con `jorge` sobre `BIO-0001` → 404. La comprobación está en `proyecto.php`, antes de tocar nada:
-`puede_ver()` y luego `puede_gestionar()`. Además, `exigir_csrf()` rechaza el POST que no trae el código
+`proyecto_visible()` (aislamiento en el `WHERE`) y luego `puede_gestionar()`. Además, `exigir_csrf()` rechaza el POST que no trae el código
 del formulario (400).
 
 **A7 · Alta de proyecto.** Como `cesar`, «Nuevo proyecto» con código `mal` y título `x`: salen los mensajes
@@ -216,7 +231,7 @@ comprueba nada y aun así el servidor (`validar_proyecto()`) lo rechaza. Con dat
 de 5 a 120 caracteres, tarifa y responsable de la lista) redirige al proyecto y aparece en «Proyectos». En
 la base:
 
-    docker exec -u postgres mi-postgres psql -d bifi -c "SELECT * FROM proyectos ORDER BY codigo"
+    docker exec -u postgres mi-postgres psql -d bifi -c "SELECT * FROM negocio.proyectos ORDER BY codigo"
 
 **A9 · Salida escapada y qué pasa sin ella.**
 1. Como `cesar`, dar de alta un proyecto con título `<script>alert("XSS")</script>`. En la lista se ve el
@@ -271,11 +286,11 @@ permisos para nada de esto, a propósito.
 **Quitar los proyectos de prueba** que deja `probar-panel.sh`:
 
     docker exec -u postgres mi-postgres psql -d bifi \
-        -c "DELETE FROM miembros WHERE proyecto LIKE 'TST-%'" -c "DELETE FROM proyectos WHERE codigo LIKE 'TST-%'"
+        -c "DELETE FROM negocio.miembros WHERE proyecto LIKE 'TST-%'" -c "DELETE FROM negocio.proyectos WHERE codigo LIKE 'TST-%'"
 
 **Volver a los datos de ejemplo** (borra las altas y los cambios de miembros):
 
-    docker exec -u postgres mi-postgres psql -d bifi -c "TRUNCATE usos, miembros, proyectos, usuarios"
+    docker exec -u postgres mi-postgres psql -d bifi -c "TRUNCATE negocio.usos, negocio.miembros, negocio.proyectos, negocio.usuarios"
     sudo ./instalar.sh bd
 
 Con la tabla `usuarios` vacía, la fase `bd` vuelve a cargar los JSON. Si alguien los ha borrado del

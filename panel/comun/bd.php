@@ -28,11 +28,28 @@ function conectar_bifi(): PDO
     ]);
 }
 
-/** Una sola conexión por petición, abierta la primera vez que se necesita. */
+const MENSAJE_BD_NO_DISPONIBLE = 'El panel no puede consultar sus datos en este momento. Prueba de nuevo en unos minutos.';
+
+/**
+ * (R3) Una sola conexión por petición, abierta la primera vez que se necesita. Todo el panel pasa por aquí.
+ *
+ * (B7, B8) Si la base está parada o las credenciales de .env no valen, el motivo real (servidor, usuario,
+ * «password authentication failed»…) va solo al registro (docker compose logs panel). El navegador recibe
+ * un 503 con un mensaje general: nada de credenciales, rutas ni trazas.
+ * pagina_error() está en plantilla.php, que carga arranque.php antes de que ninguna página llame a bd().
+ */
 function bd(): PDO
 {
     static $conexion = null;
-    return $conexion ??= conectar_bifi();
+    if ($conexion === null) {
+        try {
+            $conexion = conectar_bifi();
+        } catch (PDOException $e) {
+            error_log('panel: no se puede conectar con la base: ' . $e->getMessage());
+            pagina_error(503, MENSAJE_BD_NO_DISPONIBLE);
+        }
+    }
+    return $conexion;
 }
 
 /**

@@ -13,11 +13,17 @@ const TARIFAS = [
     'empresa'   => 'Empresa',
 ];
 
-// Euros por núcleo y hora. Valores de ejemplo, no las tarifas reales del CESAR.
-const PRECIO_NUCLEO_HORA = [
-    'academica' => 0.010,
-    'empresa'   => 0.035,
-];
+// Los precios por núcleo-hora de cada tarifa están en la vista negocio.consumo (db/04_bifi.sh): el
+// importe lo calcula la base, no PHP.
+
+/**
+ * Función propia (P8): un número como se escribe en España (1.234,5). La usan index.php y proyecto.php
+ * para las núcleo-horas y los importes. Devuelve solo cifras, comas y puntos: no hace falta escaparla.
+ */
+function numero(float|string $valor, int $decimales = 1): string
+{
+    return number_format((float) $valor, $decimales, ',', '.');
+}
 
 /**
  * (A9) Escapa un texto para meterlo en HTML. Todo lo que viene del usuario o de la base pasa por aquí.

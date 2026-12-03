@@ -61,7 +61,11 @@ services:
     build: ./db                     # postgres:16 + locale es_ES.UTF-8 (db/Dockerfile), para BIFI_DB (P7)
     container_name: mi-postgres
     ports:
-      - "5432:5432"                 # clientes de fuera (el responsable desde el aula). Quién entra: db/conf/pg_hba.conf
+      # Clientes de fuera (el responsable desde el aula), SOLO en la IP del servidor en el aula. Con "5432:5432"
+      # se publicaría en todas las interfaces (0.0.0.0): también en la red interna y en 127.0.0.1.
+      # DB_IP_AULA está en .env y tiene que ser la IP de IP_AULA (sede.env) sin la máscara; instalar.sh lo comprueba.
+      # Quién entra, además, lo decide db/conf/pg_hba.conf.
+      - "${DB_IP_AULA:?falta DB_IP_AULA en .env}:5432:5432"
     environment:
       # Administrador de la base: dueño de las tablas, NO lo usa la web y NO entra por red (P2).
       # Su nombre se queda en "postgres" a propósito: es también el usuario del sistema dentro de la imagen,
@@ -69,22 +73,28 @@ services:
       POSTGRES_DB: ${DB_NAME:?falta DB_NAME en .env}
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?falta POSTGRES_PASSWORD en .env}
-      # Usuario de la web (lo crea db/03_usuario_web.sh: leer, insertar y editar, pero no borrar)
+      # Usuario de la web (lo crea db/init/03_usuario_web.sh: leer, insertar y editar, pero no borrar)
       DB_USER: ${DB_USER:?falta DB_USER en .env}
       DB_PASSWORD: ${DB_PASSWORD:?falta DB_PASSWORD en .env}
-      # Base del panel y sus usuarios (los crea db/04_bifi.sh con estos nombres y claves de .env)
+      # Base del panel y sus usuarios (los crea db/init/04_bifi.sh con estos nombres y claves de .env)
       BIFI_DB: ${BIFI_DB:?falta BIFI_DB en .env}
       BIFI_PANEL_USER: ${BIFI_PANEL_USER:?falta BIFI_PANEL_USER en .env}
       BIFI_PANEL_PASSWORD: ${BIFI_PANEL_PASSWORD:?falta BIFI_PANEL_PASSWORD en .env}
-      BIFI_RESP_USER: ${BIFI_RESP_USER:?falta BIFI_RESP_USER en .env}
-      BIFI_RESP_PASSWORD: ${BIFI_RESP_PASSWORD:?falta BIFI_RESP_PASSWORD en .env}
+      # Cuentas personales de bifi (ASGBD RA3): una contraseña por persona. Los nombres son fijos.
+      BIFI_ANA_PASSWORD: ${BIFI_ANA_PASSWORD:?falta BIFI_ANA_PASSWORD en .env}
+      BIFI_LUIS_PASSWORD: ${BIFI_LUIS_PASSWORD:?falta BIFI_LUIS_PASSWORD en .env}
+      BIFI_MARTA_PASSWORD: ${BIFI_MARTA_PASSWORD:?falta BIFI_MARTA_PASSWORD en .env}
+      BIFI_JORGE_PASSWORD: ${BIFI_JORGE_PASSWORD:?falta BIFI_JORGE_PASSWORD en .env}
+      BIFI_CESAR_PASSWORD: ${BIFI_CESAR_PASSWORD:?falta BIFI_CESAR_PASSWORD en .env}
     volumes:
       - datos:/var/lib/postgresql/data
-      - ./db:/docker-entrypoint-initdb.d:ro
+      - ./db/init:/docker-entrypoint-initdb.d:ro                   # solo los scripts de inicialización
       - ./db/conf/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro       # lo genera instalar.sh desde pg_hba.conf.tpl
       - ./db/conf/postgresql.conf:/etc/postgresql/postgresql.conf:ro
-    # Toda la configuración sale de db/conf/ (postgresql.conf apunta a su vez a pg_hba.conf)
-    command: postgres -c config_file=/etc/postgresql/postgresql.conf
+      - ./db/privilegios.sql:/etc/postgresql/privilegios.sql:ro    # lo aplica db/init/04_bifi.sh
+    # Toda la configuración sale de db/conf/. hba_file también está dentro de postgresql.conf; en la línea
+    # de órdenes queda a la vista y manda sobre el fichero.
+    command: postgres -c config_file=/etc/postgresql/postgresql.conf -c hba_file=/etc/postgresql/pg_hba.conf
     # Al parar, Docker manda SIGINT (parada rápida: PostgreSQL cierra sesiones y hace un checkpoint).
     # Si no termina en este tiempo, Docker lo mata con SIGKILL y el siguiente arranque necesita
     # recuperación. Por defecto son 10 s; se dan 60 s de margen (ver db/README.md, "stop_grace_period").

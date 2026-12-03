@@ -120,25 +120,31 @@ comprobar() {
         fi
     fi
     set -a; source .env; set +a
-    for v in DB_NAME DB_USER DB_PASSWORD POSTGRES_PASSWORD \
-             BIFI_DB BIFI_PANEL_USER BIFI_PANEL_PASSWORD BIFI_RESP_USER BIFI_RESP_PASSWORD \
+    for v in DB_NAME DB_USER DB_PASSWORD POSTGRES_PASSWORD DB_IP_AULA \
+             BIFI_DB BIFI_PANEL_USER BIFI_PANEL_PASSWORD \
+             BIFI_ANA_PASSWORD BIFI_LUIS_PASSWORD BIFI_MARTA_PASSWORD BIFI_JORGE_PASSWORD BIFI_CESAR_PASSWORD \
              INTRANET_USUARIO INTRANET_CLAVE LDAP_ADMIN_PASSWORD LDAP_CONFIG_PASSWORD LAM_PASSWORD; do
         [ -n "${!v:-}" ] || { echo "ERROR: falta $v en .env"; exit 1; }
     done
     # Nombres de bases y usuarios: minúsculas, números y _, empezando por letra o _. Así valen tal cual
     # en pg_hba.conf y en SQL sin comillas.
-    for v in DB_NAME DB_USER BIFI_DB BIFI_PANEL_USER BIFI_RESP_USER; do
+    for v in DB_NAME DB_USER BIFI_DB BIFI_PANEL_USER; do
         [[ "${!v}" =~ ^[a-z_][a-z0-9_]*$ ]] || {
             echo "ERROR: $v='${!v}' no vale: solo minúsculas, números y _ (y que no empiece por número)"; exit 1; }
     done
-    [ "$DB_USER" != postgres ] || { echo "ERROR: DB_USER no puede ser 'postgres' (es el administrador)"; exit 1; }
-    for v in BIFI_PANEL_USER BIFI_RESP_USER; do
-        [ "${!v}" != postgres ] || { echo "ERROR: $v no puede ser 'postgres' (es el administrador)"; exit 1; }
-        [ "${!v}" != "$DB_USER" ] || { echo "ERROR: $v no puede ser igual que DB_USER ('$DB_USER')"; exit 1; }
+    # Ni la web ni el panel pueden llamarse como el administrador ni como los roles fijos de bifi (RA3).
+    for v in DB_USER BIFI_PANEL_USER; do
+        case " postgres bifi_dueno investigadores responsables administracion ana luis marta jorge cesar " in
+            *" ${!v} "*) echo "ERROR: $v='${!v}' no vale: es el administrador o un rol fijo de bifi (db/init/04_bifi.sh)"; exit 1 ;;
+        esac
     done
-    [ "$BIFI_PANEL_USER" != "$BIFI_RESP_USER" ] || { echo "ERROR: BIFI_PANEL_USER y BIFI_RESP_USER tienen que ser distintos"; exit 1; }
+    [ "$BIFI_PANEL_USER" != "$DB_USER" ] || { echo "ERROR: BIFI_PANEL_USER no puede ser igual que DB_USER ('$DB_USER')"; exit 1; }
     [ "$DB_NAME" != "$BIFI_DB" ] || { echo "ERROR: DB_NAME y BIFI_DB tienen que ser distintos (la base del panel se crea aparte, con colación española)"; exit 1; }
     [ -n "${REDES_AULA:-}" ] || { echo "ERROR: falta REDES_AULA en sede.env (la necesita db/conf/pg_hba.conf)"; exit 1; }
+    # El 5432 se publica solo en esta IP (compose.yaml). Tiene que ser la del servidor en el aula: con otra,
+    # Docker no arranca la base (la IP no es del servidor) o la publica donde no toca.
+    [ "$DB_IP_AULA" = "$IP_AULA_SOLO" ] || {
+        echo "ERROR: DB_IP_AULA='$DB_IP_AULA' en .env tiene que ser la IP del aula de sede.env sin máscara ($IP_AULA_SOLO)"; exit 1; }
     if ! docker compose version >/dev/null 2>&1 && ! docker-compose version >/dev/null 2>&1; then
         echo "ERROR: falta el plugin docker compose"; exit 1;
     fi
@@ -681,14 +687,17 @@ web() {
 # ---------------------------------------------------------------- Base bifi (ASGBD RA2)
 
 # Genera db/conf/pg_hba.conf desde db/conf/pg_hba.conf.tpl con:
-#   - BIFI_DB, BIFI_PANEL_USER y BIFI_RESP_USER de .env
-#   - una línea para el responsable por cada red de REDES_AULA (sede.env)
+#   - BIFI_DB, BIFI_PANEL_USER, DB_NAME y DB_USER de .env
+#   - una línea por cada grupo de bifi (investigadores, responsables, administracion) y cada red de
+#     REDES_AULA (sede.env)
 # Se escribe encima del fichero existente (mismo inodo), así el contenedor ve el cambio sin recrearlo.
 generar_pg_hba() {
-    local red
+    local red grupo
     LINEAS_AULA=""
-    for red in $REDES_AULA; do
-        LINEAS_AULA+="host    ${BIFI_DB}    ${BIFI_RESP_USER}    ${red}    scram-sha-256"$'\n'
+    for grupo in investigadores responsables administracion; do
+        for red in $REDES_AULA; do
+            LINEAS_AULA+="host    ${BIFI_DB}    +${grupo}    ${red}    scram-sha-256"$'\n'
+        done
     done
     LINEAS_AULA="${LINEAS_AULA%$'\n'}"                 # sin salto de línea al final
     export LINEAS_AULA
@@ -700,15 +709,20 @@ generar_pg_hba() {
 
     # Primero a un fichero temporal: si algo falla, el pg_hba.conf que hubiera no se queda vacío.
     # envsubst SOLO con esta lista: no toca nada más de la plantilla.
-    envsubst '${BIFI_DB} ${BIFI_PANEL_USER} ${LINEAS_AULA}' < db/conf/pg_hba.conf.tpl > db/conf/pg_hba.conf.nuevo
-    if ! grep -q "^host    ${BIFI_DB}    ${BIFI_RESP_USER} " db/conf/pg_hba.conf.nuevo; then
+    envsubst '${BIFI_DB} ${BIFI_PANEL_USER} ${DB_NAME} ${DB_USER} ${LINEAS_AULA}' \
+        < db/conf/pg_hba.conf.tpl > db/conf/pg_hba.conf.nuevo
+    if ! grep -q "^host    ${BIFI_DB}    +investigadores " db/conf/pg_hba.conf.nuevo \
+       || ! grep -q "^host    ${BIFI_DB}    +responsables " db/conf/pg_hba.conf.nuevo \
+       || ! grep -q "^host    ${BIFI_DB}    +administracion " db/conf/pg_hba.conf.nuevo \
+       || ! grep -q "^host    ${DB_NAME}    ${DB_USER}    samenet " db/conf/pg_hba.conf.nuevo \
+       || [ "$(grep -v '^[[:space:]]*\(#\|$\)' db/conf/pg_hba.conf.nuevo | tail -1 | tr -s ' ')" != "host all all all reject" ]; then
         echo "ERROR: db/conf/pg_hba.conf no se ha generado bien (revisa db/conf/pg_hba.conf.nuevo)"; exit 1
     fi
     # cat > (y no mv) para escribir encima del mismo fichero: el contenedor lo tiene montado y ve el cambio
     cat db/conf/pg_hba.conf.nuevo > db/conf/pg_hba.conf
     rm db/conf/pg_hba.conf.nuevo
     chmod 644 db/conf/pg_hba.conf
-    echo "    db/conf/pg_hba.conf generado (base $BIFI_DB, usuarios $BIFI_PANEL_USER y $BIFI_RESP_USER, redes: $REDES_AULA)"
+    echo "    db/conf/pg_hba.conf generado (base $BIFI_DB: $BIFI_PANEL_USER desde Compose; +investigadores, +responsables y +administracion desde: $REDES_AULA)"
 }
 
 # Espera hasta 90 s a que PostgreSQL acepte conexiones TCP dentro del contenedor (el servidor
@@ -716,7 +730,8 @@ generar_pg_hba() {
 esperar_bd() {
     for _ in $(seq 1 90); do
         # Con DB_USER, no postgres: postgres por red lo rechaza pg_hba.conf (P2) y dejaría un FATAL en el registro
-        docker exec mi-postgres sh -c 'pg_isready -q -h 127.0.0.1 -U "$DB_USER"' 2>/dev/null && return 0
+        # -d POSTGRES_DB (la base de la web): así coincide con su línea de pg_hba.conf y no cae en el reject
+        docker exec mi-postgres sh -c 'pg_isready -q -h 127.0.0.1 -U "$DB_USER" -d "$POSTGRES_DB"' 2>/dev/null && return 0
         sleep 1
     done
     return 1
@@ -732,7 +747,7 @@ cargar_datos_panel() {
     local dir=panel/datos-ejemplo f r
     for f in usuarios proyectos usos; do
         if [ ! -f "$dir/$f.json" ]; then
-            r=$(docker exec -u postgres mi-postgres psql -qtAX -d "$BIFI_DB" -c "SELECT count(*) FROM usuarios")
+            r=$(docker exec -u postgres mi-postgres psql -qtAX -d "$BIFI_DB" -c "SELECT count(*) FROM negocio.usuarios")
             if [ "$r" != 0 ]; then
                 echo "    Falta $dir/$f.json, pero el panel ya tiene sus datos en $BIFI_DB: no hace falta"
                 return 0
@@ -762,12 +777,12 @@ bd_bifi() {
     generar_pg_hba
     docker exec -u postgres mi-postgres psql -qtAc "SELECT pg_reload_conf()" >/dev/null
 
-    # 2. db/04_bifi.sh ya se ejecutó al crear el volumen; se repite para que valga también con una base
-    #    que ya existía y para aplicar contraseñas nuevas de .env. Es idempotente.
+    # 2. db/init/04_bifi.sh ya se ejecutó al crear el volumen; se repite para que valga también con una
+    #    base que ya existía y para aplicar contraseñas nuevas de .env. Es idempotente.
     if ! docker exec -u postgres mi-postgres bash /docker-entrypoint-initdb.d/04_bifi.sh >/dev/null; then
-        echo "ERROR: falló db/04_bifi.sh (el motivo está justo encima)"; exit 1
+        echo "ERROR: falló db/init/04_bifi.sh (el motivo está justo encima)"; exit 1
     fi
-    echo "    $BIFI_DB: base en UTF-8/es_ES, tablas del panel, usuarios $BIFI_PANEL_USER y $BIFI_RESP_USER con límites (db/04_bifi.sh)"
+    echo "    $BIFI_DB: base en UTF-8/es_ES, bifi_dueno, grupos, $BIFI_PANEL_USER y cuentas personales; privilegios de db/privilegios.sql (db/init/04_bifi.sh)"
 
     # 3. Usuarios, proyectos y consumos de partida del panel
     cargar_datos_panel
@@ -779,8 +794,9 @@ bd_bifi() {
         apt-get install -y postgresql-client >/dev/null
     fi
     local usuario="${SUDO_USER:-root}"
-    printf '%s\n' "$BIFI_RESP_PASSWORD" \
-        | sudo -H -u "$usuario" bash db/cliente/configurar-cliente.sh "$IP_AULA_SOLO" "$BIFI_DB" "$BIFI_RESP_USER" >/dev/null
+    #    La cuenta de ejemplo es marta (responsables): resp_demo ya no existe (ASGBD RA3).
+    printf '%s\n' "$BIFI_MARTA_PASSWORD" \
+        | sudo -H -u "$usuario" bash db/clientes/configurar-cliente.sh "$IP_AULA_SOLO" "$BIFI_DB" marta >/dev/null
     echo "    psql service=$BIFI_DB listo para $usuario (~/.pg_service.conf y ~/.pgpass en 600)"
 }
 

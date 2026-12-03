@@ -29,8 +29,33 @@ function iniciar_sesion(): void
 /** El usuario con su hash, para el login. Fuera de entrar() no se usa: el hash no sale de aquí. */
 function buscar_usuario(string $usuario): ?array
 {
-    $fila = consultar('SELECT usuario, nombre, perfil, hash FROM usuarios WHERE usuario = ?', [$usuario])->fetch();
+    $fila = consultar('SELECT usuario, nombre, perfil, hash FROM negocio.usuarios WHERE usuario = ?', [$usuario])->fetch();
     return $fila === false ? null : $fila;
+}
+
+/**
+ * (R4, B9) Auditoría: una fila en panel.acceso por cada intento de entrar, haya ido bien o mal, y también
+ * cuando el usuario no existe. Se guarda lo que se escribió en el formulario (recortado a 100 caracteres),
+ * nunca la contraseña.
+ *
+ * La tabla la crea el propio panel en su esquema (panel, del que es dueño: db/04_bifi.sh). Se comprueba
+ * solo antes del primer registro de la petición, no en cada página: el resto del panel no la usa.
+ */
+function registrar_acceso(string $usuario, bool $entro): void
+{
+    static $tabla_lista = false;
+    if (!$tabla_lista) {
+        bd()->exec('CREATE TABLE IF NOT EXISTS panel.acceso (
+                        id      bigint       GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                        usuario varchar(100) NOT NULL,
+                        fecha   timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        entro   boolean      NOT NULL
+                    )');
+        $tabla_lista = true;
+    }
+    // El booleano va como texto: execute() mandaría false como cadena vacía, que PostgreSQL no acepta.
+    consultar('INSERT INTO panel.acceso (usuario, entro) VALUES (?, ?)',
+              [mb_substr($usuario, 0, 100), $entro ? 'true' : 'false']);
 }
 
 /**
@@ -48,8 +73,10 @@ function entrar(string $usuario, string $clave): bool
     // password_verify se ejecuta siempre (con el hash de relleno si el usuario no existe).
     $hash = $u === null ? HASH_DE_RELLENO : (string) $u['hash'];
     $clave_correcta = password_verify($clave, $hash);
+    $entra = $u !== null && $clave_correcta;
 
-    if ($u === null || !$clave_correcta) {
+    registrar_acceso($usuario, $entra);
+    if (!$entra) {
         return false;
     }
 

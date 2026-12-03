@@ -5,7 +5,7 @@
 #   bash panel/pruebas/probar-panel.sh http://panel.huesca.empresa.lan
 #
 # Usa los usuarios de ejemplo (contraseña bifi2026), que instalar.sh carga en PostgreSQL. Hace como mucho
-# dos altas de proyecto (A7 y A9) con un código TST-nnnn al azar; se quedan en la base, como cualquier alta
+# tres altas de proyecto (A7, R6 y A9) con un código TST-nnnn al azar; se quedan en la base, como cualquier alta
 # (el panel no puede borrar proyectos: si molestan, las quita el administrador, ver panel/readme.md).
 # Lo demás lo deja como estaba. Devuelve 0 si todo va bien y 1 si algo falla.
 #
@@ -68,6 +68,12 @@ pagina ana index.php   | grep -q 'Nuevo proyecto' && mal "A5 ana ve «Nuevo proy
 pagina cesar index.php | grep -q 'Nuevo proyecto' && bien "A5 cesar ve «Nuevo proyecto»" || mal "A5 cesar no ve «Nuevo proyecto»"
 pagina marta index.php | grep -q 'Responsable de proyecto' && bien "A3 el perfil de marta sale de la sesión" || mal "A3 perfil de marta"
 pagina ana index.php   | grep -q 'FIS-0002' && mal "A8 ana ve FIS-0002" || bien "A8 ana solo ve sus proyectos"
+h=$(pagina cesar index.php)
+echo "$h" | grep -q 'BIO-0001' && echo "$h" | grep -q 'FIS-0002' && bien "A8 cesar ve todos los proyectos" || mal "A8 cesar no ve todos"
+h=$(pagina marta "proyecto.php?codigo=BIO-0001")
+echo "$h" | grep -q 'Consumo por persona' && echo "$h" | grep -q 'Ana Lorente' && echo "$h" | grep -q 'estimación' \
+    && bien "A8 marta ve el consumo de sus miembros y la estimación" || mal "A8 consumo para marta"
+pagina ana "proyecto.php?codigo=BIO-0001" | grep -q 'Tu consumo' && bien "A8 ana ve solo «Tu consumo»" || mal "A8 consumo para ana"
 
 # --- A4, A8b, A8c · Nadie llega a lo de otro (URL o formulario a mano) ------------------------
 [ "$(codigo marta "$URL/proyecto-nuevo.php")" = 403 ] && bien "A4 marta abre proyecto-nuevo.php a mano: 403" || mal "A4 proyecto-nuevo.php para marta"
@@ -82,6 +88,10 @@ r=$(codigo ana -d accion=anadir -d investigador=luis -d "csrf=$t" "$URL/proyecto
 t=$(token jorge index.php)
 r=$(codigo jorge -d accion=anadir -d investigador=luis -d "csrf=$t" "$URL/proyecto.php?codigo=BIO-0001")
 [ "$r" = 404 ] && bien "A8c jorge manda el formulario a un proyecto ajeno: 404" || mal "A8c POST de jorge: $r"
+[ "$(codigo marta "$URL/proyecto.php?codigo=FIS-0002")" = 404 ] && bien "A4 marta cambia la URL a FIS-0002: 404" || mal "A4 URL ajena para marta"
+t=$(token marta index.php)
+r=$(codigo marta -d accion=anadir -d investigador=ana -d "csrf=$t" "$URL/proyecto.php?codigo=FIS-0002")
+[ "$r" = 404 ] && bien "A8c marta manda el formulario a FIS-0002 (no es suyo): 404" || mal "A8c POST de marta a FIS-0002: $r"
 r=$(codigo marta -d accion=anadir -d investigador=luis "$URL/proyecto.php?codigo=BIO-0001")
 [ "$r" = 400 ] && bien "CSRF: POST sin código del formulario: 400" || mal "CSRF sin token: $r"
 
@@ -105,6 +115,18 @@ r=$(codigo cesar -d "codigo=$CODIGO" -d "titulo=Proyecto de prueba A7" -d tarifa
 pagina cesar index.php | grep -q "$CODIGO" && bien "A7 alta válida ($CODIGO): se guarda y se lista" || mal "A7 alta válida: $r"
 curl -s -b "$TMP/cesar" -d "codigo=$CODIGO" -d "titulo=Repetido" -d tarifa=academica -d responsable=marta -d "csrf=$t" "$URL/proyecto-nuevo.php" \
     | grep -q 'Ya existe un proyecto con ese código' && bien "A7 código repetido: rechazado" || mal "A7 código repetido"
+
+# --- B4 · Alta que falla: no queda nada guardado (RA6, transacción) ---------------------------
+CODIGO3="TST-$(printf '%04d' $((RANDOM % 10000)))"
+curl -s -o /dev/null -b "$TMP/cesar" -d "codigo=$CODIGO3" -d "titulo=Responsable que no existe" -d tarifa=academica \
+     -d responsable=noexiste -d "miembros[]=ana" -d "csrf=$t" "$URL/proyecto-nuevo.php"
+curl -s -o /dev/null -b "$TMP/cesar" -d "codigo=$CODIGO3" -d "titulo=Miembro que no es investigador" -d tarifa=academica \
+     -d responsable=marta -d "miembros[]=ana" -d "miembros[]=jorge" -d "csrf=$t" "$URL/proyecto-nuevo.php"
+pagina cesar index.php | grep -q "$CODIGO3" && mal "B4 $CODIGO3 se ha guardado con datos malos" || bien "B4 responsable inexistente o miembro no válido: no se guarda nada ($CODIGO3)"
+CODIGO4="TST-$(printf '%04d' $((RANDOM % 10000)))"
+codigo cesar -d "codigo=$CODIGO4" -d "titulo=Alta con miembros iniciales" -d tarifa=academica -d responsable=marta \
+      -d "miembros[]=ana" -d "csrf=$t" "$URL/proyecto-nuevo.php" >/dev/null
+pagina cesar "proyecto.php?codigo=$CODIGO4" | grep -q '<li>Ana Lorente' && bien "R6 alta con miembros iniciales ($CODIGO4): proyecto y miembro juntos" || mal "R6 alta con miembros"
 
 # --- A9 · Salida escapada ----------------------------------------------------------------------
 CODIGO2="TST-$(printf '%04d' $((RANDOM % 10000)))"
