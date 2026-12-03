@@ -1,6 +1,6 @@
 # Informe RA3: una empresa se va a la nube (AWS) — Grupo Huesca
 
-Dec 2, 2026 · @Carmen
+Dec 2, 2026
 
 ## Resumen
 
